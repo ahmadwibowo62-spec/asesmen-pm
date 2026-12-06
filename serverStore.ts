@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import { createRequire } from 'module';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { DEFAULT_SCHOOL_CLASSES, INITIAL_DATABASE } from './src/data/seedData';
@@ -15,12 +17,45 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 
-const DATA_DIR = path.resolve(__dirname, '.data');
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), 'deep-assessment-data')
+  : path.resolve(__dirname, '.data');
 const STORE_FILE = path.resolve(DATA_DIR, 'runtime-store.json');
 const FIREBASE_CONFIG_FILE = path.resolve(__dirname, 'firebase-applet-config.json');
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function getFirebaseApiKey(): string {
+  try {
+    const parsed = require('./firebase-applet-config.json') as { apiKey?: string };
+    if (parsed?.apiKey) return parsed.apiKey;
+  } catch {
+    // fallback to fs read
+  }
+  for (const filePath of [
+    FIREBASE_CONFIG_FILE,
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ]) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw) as { apiKey?: string };
+        if (parsed?.apiKey) return parsed.apiKey;
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return '';
+}
+
+function deriveFallbackSessionSecret(): string {
+  const seed = `${process.env.GEMINI_API_KEY || ''}:${getFirebaseApiKey()}:smkn1-sidayu-session-v1`;
+  return crypto.createHash('sha256').update(seed).digest('hex');
+}
+
+const SESSION_SECRET = process.env.SESSION_SECRET || deriveFallbackSessionSecret();
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'ahmadwibowo62@guru.sma.belajar.id';
 
@@ -50,16 +85,6 @@ export interface SessionPayload {
   username: string;
   role: UserRole;
   exp: number;
-}
-
-function getFirebaseApiKey(): string {
-  try {
-    const raw = fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as { apiKey?: string };
-    return parsed.apiKey || '';
-  } catch {
-    return '';
-  }
 }
 
 export function hashPassword(plain: string): string {

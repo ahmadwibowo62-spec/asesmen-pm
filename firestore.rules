@@ -294,7 +294,7 @@ service cloud.firestore {
 
     match /subjects/{subjectId} {
       allow get: if isSchoolMember() && isValidId(subjectId);
-      allow list: if isSchoolMember() && resource.data.code is string;
+      allow list: if isAdmin() || isGuru() || (isSchoolMember() && resource.data.code is string);
       allow create: if (isVerifiedAdmin() || isVerifiedGuru()) && isValidId(subjectId) &&
         isValidSubject(incoming()) &&
         incoming().id == subjectId &&

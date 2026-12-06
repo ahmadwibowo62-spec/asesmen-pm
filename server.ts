@@ -68,31 +68,65 @@ function getAiClient(): GoogleGenAI {
 
 function clampCounts(counts?: StageQuestionCounts, fallbackPg = 0) {
   return {
-    pg: Math.min(8, Math.max(0, Number(counts?.pg ?? fallbackPg))),
-    pgk: Math.min(5, Math.max(0, Number(counts?.pgk ?? 0))),
-    bsm: Math.min(5, Math.max(0, Number(counts?.bsm ?? 0))),
-    jodoh: Math.min(5, Math.max(0, Number(counts?.jodoh ?? 0))),
-    uraian: Math.min(5, Math.max(0, Number(counts?.uraian ?? 0))),
+    pg: Math.min(20, Math.max(0, Math.floor(Number(counts?.pg ?? fallbackPg) || 0))),
+    pgk: Math.min(10, Math.max(0, Math.floor(Number(counts?.pgk ?? 0) || 0))),
+    bsm: Math.min(10, Math.max(0, Math.floor(Number(counts?.bsm ?? 0) || 0))),
+    jodoh: Math.min(10, Math.max(0, Math.floor(Number(counts?.jodoh ?? 0) || 0))),
+    uraian: Math.min(10, Math.max(0, Math.floor(Number(counts?.uraian ?? 0) || 0))),
   };
 }
 
-function formatStageCompositionPrompt(
-  label: string,
-  c: { pg: number; pgk: number; bsm: number; jodoh: number; uraian: number },
-  targetTotalPoints?: number
-): string {
-  const total = c.pg + c.pgk + c.bsm + c.jodoh + c.uraian;
-  if (total === 0) {
-    return `${label}: kembalikan array kosong [].`;
-  }
-  return `${label}: hasilkan tepat ${total} soal dengan komposisi:
-   - ${c.pg} soal tipe "pg" (Pilihan Ganda dengan 4 opsi string di options dan correctIndex 0..3 menunjuk 1 jawaban benar)
-   - ${c.pgk} soal tipe "pgk" (Pilihan Ganda Kompleks dengan 4 opsi string di options dan correctIndices berisi 2 atau 3 indeks jawaban benar)
-   - ${c.bsm} soal tipe "bsm" (Benar/Salah Majemuk berisi 3 pernyataan di field statements dengan text dan isTrue boolean)
-   - ${c.jodoh} soal tipe "jodoh" (Menjodohkan berisi 3-4 pasangan pada field matchingPairs dengan leftText sebagai pernyataan/konsep kiri dan rightText sebagai pasangan jawaban kanan yang tepat)
-   - ${c.uraian} soal tipe "uraian" (Uraian singkat / esai dengan field keywords array 3-5 kata kunci dan rubricHint)${
-     targetTotalPoints ? `\n   Pastikan total bobot poin (points) untuk ${label} berjumlah ${targetTotalPoints}.` : ''
-   }`;
+interface GeneratedQuestionRaw {
+  type?: string;
+  prompt?: string;
+  points?: number;
+  options?: string[];
+  correctIndex?: number;
+  correctIndices?: number[];
+  statements?: Array<{ text?: string; isTrue?: boolean }>;
+  matchingPairs?: Array<{ leftText?: string; rightText?: string }>;
+  keywords?: string[];
+  rubricHint?: string;
+}
+
+function sanitizeBucketItems(
+  rawList: unknown,
+  forcedType: 'pg' | 'pgk' | 'bsm' | 'jodoh' | 'uraian',
+  defaultPoints: number
+): GeneratedQuestionRaw[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((item): item is GeneratedQuestionRaw => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      ...item,
+      type: forcedType,
+      prompt: typeof item.prompt === 'string' && item.prompt.trim()
+        ? item.prompt.trim()
+        : `Pertanyaan ${forcedType.toUpperCase()}`,
+      points: Math.max(1, Math.round(Number(item.points) || defaultPoints)),
+    }));
+}
+
+function rebalanceSumatifPoints(items: GeneratedQuestionRaw[]): GeneratedQuestionRaw[] {
+  if (items.length === 0) return items;
+  const weightByType: Record<string, number> = {
+    pg: 10,
+    pgk: 12,
+    bsm: 12,
+    jodoh: 14,
+    uraian: 18,
+  };
+  const weights = items.map((it) => weightByType[it.type || 'pg'] || 10);
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || items.length;
+  let running = 0;
+  return items.map((it, idx) => {
+    if (idx === items.length - 1) {
+      return { ...it, points: Math.max(1, 100 - running) };
+    }
+    const pts = Math.max(1, Math.round((weights[idx] / totalWeight) * 100));
+    running += pts;
+    return { ...it, points: pts };
+  });
 }
 
 function sleep(ms: number): Promise<void> {
@@ -235,9 +269,13 @@ function requireSchoolSession(req: Request, res: Response): SessionPayload | nul
   return session;
 }
 
-async function startServer() {
+export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '3mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
 
   // ==================== AUTH: GURU & MURID (USERNAME + PASSWORD) ====================
   app.post('/api/auth/login', (req, res) => {
@@ -422,19 +460,12 @@ async function startServer() {
       const includeSumatif = body.includeSumatif !== false;
 
       const awalPgTotal = includeInitial
-        ? Math.min(8, Math.max(1, Number(body.initialCounts?.pg ?? body.initialCount) || 3))
+        ? Math.min(15, Math.max(1, Math.floor(Number(body.initialCounts?.pg ?? body.initialCount) || 3)))
         : 0;
 
       const sumatifCounts = includeSumatif
         ? clampCounts(body.sumatifCounts ?? { pg: 2, pgk: 1, bsm: 1, jodoh: 1, uraian: 1 })
         : { pg: 0, pgk: 0, bsm: 0, jodoh: 0, uraian: 0 };
-
-      const totalSumatif =
-        sumatifCounts.pg +
-        sumatifCounts.pgk +
-        sumatifCounts.bsm +
-        sumatifCounts.jodoh +
-        sumatifCounts.uraian;
 
       const ai = getAiClient();
 
@@ -448,23 +479,47 @@ Buatkan instrumen asesmen lengkap dalam Bahasa Indonesia baku yang komunikatif s
 - Tujuan Pembelajaran (TP): ${learningObjectives}
 - Tingkat Kedalaman & Konteks: ${difficulty}
 
-Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
-1. ${
+ATURAN JUMLAH ITEM PER ARRAY JSON (HARUS PERSIS TEPAT SESUAI ANGKA):
+1. initialPgQuestions: ${
         awalPgTotal > 0
-          ? `Asesmen Awal (initialQuestions): hasilkan tepat ${awalPgTotal} soal khusus bentuk Pilihan Ganda ("pg") dengan 4 opsi string di options dan correctIndex 0..3 untuk memetakan kesiapan belajar awal murid.`
-          : 'Asesmen Awal (initialQuestions): kembalikan array kosong [].'
+          ? `WAJIB berisi TEPAT ${awalPgTotal} soal Pilihan Ganda (type: "pg"), masing-masing memiliki 4 opsi string di field options dan correctIndex 0..3.`
+          : 'WAJIB array kosong [].'
       }
    ${
      includeInitial
-       ? 'Sertakan juga readinessRule dengan batas persentase (dasarMaxPercent misal 50, menengahMaxPercent misal 80) dan umpan balik konkret untuk kategori Dasar, Menengah, dan Lanjut.'
+       ? 'readinessRule: sertakan batas persentase (dasarMaxPercent misal 50, menengahMaxPercent misal 80) dan umpan balik konkret untuk kategori Dasar, Menengah, dan Lanjut.'
        : ''
    }
-2. ${
+2. formative: ${
         includeFormative
-          ? 'Asesmen Formatif Berbasis Studi Kasus (formative): wajib sertakan 1 skenario Studi Kasus kontekstual dunia kerja/SMK (caseTitle, caseScenario, casePrompt), 3-4 butir Ceklis Penilaian Diri (checklistItems), dan 2-3 Pertanyaan Jurnal Refleksi metakognitif (reflectionQuestions). Kembalikan array kosong [] pada formative.questions.'
-          : 'Asesmen Formatif (formative): isi string kosong dan array kosong pada semua field termasuk questions.'
+          ? 'wajib sertakan 1 skenario Studi Kasus kontekstual dunia kerja/SMK (caseTitle, caseScenario, casePrompt), 3-4 butir Ceklis Penilaian Diri (checklistItems), dan 2-3 Pertanyaan Jurnal Refleksi metakognitif (reflectionQuestions).'
+          : 'isi string kosong dan array kosong pada semua field.'
       }
-3. ${formatStageCompositionPrompt('Asesmen Sumatif (sumatifQuestions)', sumatifCounts, totalSumatif > 0 ? 100 : undefined)}`;
+3. sumatifPgQuestions: ${
+        sumatifCounts.pg > 0
+          ? `WAJIB berisi TEPAT ${sumatifCounts.pg} soal Pilihan Ganda (type: "pg") dengan 4 opsi string di options dan correctIndex 0..3.`
+          : 'WAJIB array kosong [].'
+      }
+4. sumatifPgkQuestions: ${
+        sumatifCounts.pgk > 0
+          ? `WAJIB berisi TEPAT ${sumatifCounts.pgk} soal Pilihan Ganda Kompleks (type: "pgk") dengan 4 opsi string di options dan correctIndices berisi 2 atau 3 indeks jawaban benar.`
+          : 'WAJIB array kosong [].'
+      }
+5. sumatifBsmQuestions: ${
+        sumatifCounts.bsm > 0
+          ? `WAJIB berisi TEPAT ${sumatifCounts.bsm} soal Benar/Salah Majemuk (type: "bsm") masing-masing berisi 3 pernyataan di field statements dengan text dan isTrue boolean.`
+          : 'WAJIB array kosong [].'
+      }
+6. sumatifJodohQuestions: ${
+        sumatifCounts.jodoh > 0
+          ? `WAJIB berisi TEPAT ${sumatifCounts.jodoh} soal Menjodohkan (type: "jodoh") masing-masing berisi 3-4 pasangan pada field matchingPairs dengan leftText dan rightText.`
+          : 'WAJIB array kosong [].'
+      }
+7. sumatifUraianQuestions: ${
+        sumatifCounts.uraian > 0
+          ? `WAJIB berisi TEPAT ${sumatifCounts.uraian} soal Uraian (type: "uraian") dengan keywords array 3-5 kata kunci dan rubricHint.`
+          : 'WAJIB array kosong [].'
+      }`;
 
       const questionItemSchema = {
         type: Type.OBJECT,
@@ -515,7 +570,7 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
       const responseSchema = {
         type: Type.OBJECT,
         properties: {
-          initialQuestions: {
+          initialPgQuestions: {
             type: Type.ARRAY,
             items: questionItemSchema,
           },
@@ -550,10 +605,6 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
               },
-              questions: {
-                type: Type.ARRAY,
-                items: questionItemSchema,
-              },
             },
             required: [
               'caseTitle',
@@ -561,15 +612,24 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
               'casePrompt',
               'checklistItems',
               'reflectionQuestions',
-              'questions',
             ],
           },
-          sumatifQuestions: {
-            type: Type.ARRAY,
-            items: questionItemSchema,
-          },
+          sumatifPgQuestions: { type: Type.ARRAY, items: questionItemSchema },
+          sumatifPgkQuestions: { type: Type.ARRAY, items: questionItemSchema },
+          sumatifBsmQuestions: { type: Type.ARRAY, items: questionItemSchema },
+          sumatifJodohQuestions: { type: Type.ARRAY, items: questionItemSchema },
+          sumatifUraianQuestions: { type: Type.ARRAY, items: questionItemSchema },
         },
-        required: ['initialQuestions', 'readinessRule', 'formative', 'sumatifQuestions'],
+        required: [
+          'initialPgQuestions',
+          'readinessRule',
+          'formative',
+          'sumatifPgQuestions',
+          'sumatifPgkQuestions',
+          'sumatifBsmQuestions',
+          'sumatifJodohQuestions',
+          'sumatifUraianQuestions',
+        ],
       };
 
       const { response, modelUsed } = await generateWithRetryAndFallback(ai, prompt, responseSchema);
@@ -583,7 +643,102 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
         return;
       }
 
-      const generated = JSON.parse(rawText);
+      const rawParsed = JSON.parse(rawText) as Record<string, unknown>;
+
+      const bucketSpecs: Array<{
+        key: string;
+        forcedType: 'pg' | 'pgk' | 'bsm' | 'jodoh' | 'uraian';
+        expected: number;
+        defaultPoints: number;
+        label: string;
+      }> = [
+        { key: 'initialPgQuestions', forcedType: 'pg', expected: awalPgTotal, defaultPoints: 10, label: 'Asesmen Awal (PG)' },
+        { key: 'sumatifPgQuestions', forcedType: 'pg', expected: sumatifCounts.pg, defaultPoints: 15, label: 'Sumatif PG' },
+        { key: 'sumatifPgkQuestions', forcedType: 'pgk', expected: sumatifCounts.pgk, defaultPoints: 15, label: 'Sumatif PG Kompleks' },
+        { key: 'sumatifBsmQuestions', forcedType: 'bsm', expected: sumatifCounts.bsm, defaultPoints: 15, label: 'Sumatif Benar/Salah Majemuk' },
+        { key: 'sumatifJodohQuestions', forcedType: 'jodoh', expected: sumatifCounts.jodoh, defaultPoints: 20, label: 'Sumatif Menjodohkan' },
+        { key: 'sumatifUraianQuestions', forcedType: 'uraian', expected: sumatifCounts.uraian, defaultPoints: 25, label: 'Sumatif Uraian' },
+      ];
+
+      const buckets: Record<string, GeneratedQuestionRaw[]> = {};
+      for (const spec of bucketSpecs) {
+        buckets[spec.key] = sanitizeBucketItems(rawParsed[spec.key], spec.forcedType, spec.defaultPoints).slice(
+          0,
+          spec.expected
+        );
+      }
+
+      // Automatic top-up verification rounds (max 2) if any requested bucket has fewer items than asked
+      for (let round = 0; round < 2; round++) {
+        const deficits = bucketSpecs.filter((s) => buckets[s.key].length < s.expected);
+        if (deficits.length === 0) break;
+
+        const existingPrompts = deficits
+          .flatMap((d) => buckets[d.key].map((item) => item.prompt || ''))
+          .filter(Boolean)
+          .slice(0, 12);
+
+        const topUpSchemaProps: Record<string, unknown> = {};
+        const topUpRequired: string[] = [];
+        const topUpLines: string[] = [];
+
+        for (const d of deficits) {
+          const need = d.expected - buckets[d.key].length;
+          topUpSchemaProps[d.key] = { type: Type.ARRAY, items: questionItemSchema };
+          topUpRequired.push(d.key);
+          topUpLines.push(`- ${d.key} (${d.label}): buat TEPAT ${need} soal tambahan bertipe "${d.forcedType}".`);
+        }
+
+        const topUpPrompt = `Lengkapi kekurangan jumlah soal untuk Mata Pelajaran ${subjectName || 'SMK'} (${kelasTarget}), Topik "${topic || '-'}", TP: "${learningObjectives}".
+Buat soal BARU (jangan mengulang soal sebelumnya${existingPrompts.length > 0 ? `: ${existingPrompts.join(' | ')}` : ''}).
+Hasilkan jumlah TEPAT sesuai daftar berikut:
+${topUpLines.join('\n')}`;
+
+        const topUpRes = await generateWithRetryAndFallback(ai, topUpPrompt, {
+          type: Type.OBJECT,
+          properties: topUpSchemaProps,
+          required: topUpRequired,
+        });
+
+        const topUpText = (topUpRes.response.text || '').trim();
+        if (topUpText) {
+          const parsedTopUp = JSON.parse(topUpText) as Record<string, unknown>;
+          for (const d of deficits) {
+            const extra = sanitizeBucketItems(parsedTopUp[d.key], d.forcedType, d.defaultPoints);
+            buckets[d.key] = [...buckets[d.key], ...extra].slice(0, d.expected);
+          }
+        }
+      }
+
+      const combinedSumatif = rebalanceSumatifPoints([
+        ...buckets.sumatifPgQuestions,
+        ...buckets.sumatifPgkQuestions,
+        ...buckets.sumatifBsmQuestions,
+        ...buckets.sumatifJodohQuestions,
+        ...buckets.sumatifUraianQuestions,
+      ]);
+
+      const rawFormative = (rawParsed.formative || {}) as Record<string, unknown>;
+      const generated = {
+        initialQuestions: buckets.initialPgQuestions,
+        readinessRule: rawParsed.readinessRule,
+        formative: {
+          caseTitle: includeFormative ? String(rawFormative.caseTitle || '') : '',
+          caseScenario: includeFormative ? String(rawFormative.caseScenario || '') : '',
+          casePrompt: includeFormative ? String(rawFormative.casePrompt || '') : '',
+          checklistItems:
+            includeFormative && Array.isArray(rawFormative.checklistItems)
+              ? rawFormative.checklistItems.map(String)
+              : [],
+          reflectionQuestions:
+            includeFormative && Array.isArray(rawFormative.reflectionQuestions)
+              ? rawFormative.reflectionQuestions.map(String)
+              : [],
+          questions: [],
+        },
+        sumatifQuestions: combinedSumatif,
+      };
+
       res.json({ generated, modelUsed });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err);
@@ -619,6 +774,12 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
     }
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -639,7 +800,9 @@ Ketentuan bentuk soal per tahap yang HARUS dipatuhi:
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

@@ -122,7 +122,15 @@ function normalizeQuestionItem(
       base.correctOptionIds = [opts[0].id];
     }
   } else if (type === 'bsm') {
-    base.statements = (sq.statements || []).map((st) => ({
+    const sts =
+      Array.isArray(sq.statements) && sq.statements.length > 0
+        ? sq.statements
+        : [
+            { text: 'Pernyataan 1 sesuai konsep utama.', isTrue: true },
+            { text: 'Pernyataan 2 bukan bagian dari prosedur yang benar.', isTrue: false },
+            { text: 'Pernyataan 3 relevan dengan capaian pembelajaran.', isTrue: true },
+          ];
+    base.statements = sts.map((st) => ({
       id: generateId('st'),
       text: st.text,
       isTrue: Boolean(st.isTrue),
@@ -355,13 +363,24 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
       return;
     }
 
-    if (includeInitial && awalPgCount < 1) {
+    const safeAwalPg = includeInitial ? Math.min(15, Math.max(1, Math.floor(Number(awalPgCount) || 0))) : 0;
+    const safeSumatif = includeSumatif
+      ? {
+          pg: Math.min(20, Math.max(0, Math.floor(Number(pgCount) || 0))),
+          pgk: Math.min(10, Math.max(0, Math.floor(Number(pgkCount) || 0))),
+          bsm: Math.min(10, Math.max(0, Math.floor(Number(bsmCount) || 0))),
+          jodoh: Math.min(10, Math.max(0, Math.floor(Number(jodohCount) || 0))),
+          uraian: Math.min(10, Math.max(0, Math.floor(Number(uraianCount) || 0))),
+        }
+      : { pg: 0, pgk: 0, bsm: 0, jodoh: 0, uraian: 0 };
+
+    if (includeInitial && safeAwalPg < 1) {
       setErrorMsg('Pilih minimal 1 butir Pilihan Ganda pada Asesmen Awal atau nonaktifkan tahap Asesmen Awal.');
       return;
     }
     if (
       includeSumatif &&
-      pgCount + pgkCount + bsmCount + jodohCount + uraianCount === 0
+      safeSumatif.pg + safeSumatif.pgk + safeSumatif.bsm + safeSumatif.jodoh + safeSumatif.uraian === 0
     ) {
       setErrorMsg('Pilih minimal 1 soal pada Asesmen Sumatif atau nonaktifkan tahap Asesmen Sumatif.');
       return;
@@ -386,18 +405,12 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
           difficulty,
           includeInitial,
           initialCounts: {
-            pg: awalPgCount,
+            pg: safeAwalPg,
           },
           includeFormative,
           includeFormativeCase: includeFormative,
           includeSumatif,
-          sumatifCounts: {
-            pg: pgCount,
-            pgk: pgkCount,
-            bsm: bsmCount,
-            jodoh: jodohCount,
-            uraian: uraianCount,
-          },
+          sumatifCounts: safeSumatif,
         }),
       });
 
@@ -804,9 +817,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                 <input
                   type="number"
                   min={1}
-                  max={8}
+                  max={15}
                   value={awalPgCount}
-                  onChange={(e) => setAwalPgCount(Number(e.target.value))}
+                  onChange={(e) => setAwalPgCount(Math.max(1, Math.min(15, Number(e.target.value) || 1)))}
                   className="w-20 px-2 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                 />
               </div>
@@ -849,9 +862,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                   <input
                     type="number"
                     min={0}
-                    max={8}
+                    max={20}
                     value={pgCount}
-                    onChange={(e) => setPgCount(Number(e.target.value))}
+                    onChange={(e) => setPgCount(Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
                     className="w-full px-1.5 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -860,9 +873,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                   <input
                     type="number"
                     min={0}
-                    max={5}
+                    max={10}
                     value={pgkCount}
-                    onChange={(e) => setPgkCount(Number(e.target.value))}
+                    onChange={(e) => setPgkCount(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
                     className="w-full px-1.5 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -871,9 +884,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                   <input
                     type="number"
                     min={0}
-                    max={5}
+                    max={10}
                     value={bsmCount}
-                    onChange={(e) => setBsmCount(Number(e.target.value))}
+                    onChange={(e) => setBsmCount(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
                     className="w-full px-1.5 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -882,9 +895,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                   <input
                     type="number"
                     min={0}
-                    max={5}
+                    max={10}
                     value={jodohCount}
-                    onChange={(e) => setJodohCount(Number(e.target.value))}
+                    onChange={(e) => setJodohCount(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
                     className="w-full px-1.5 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -893,9 +906,9 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                   <input
                     type="number"
                     min={0}
-                    max={5}
+                    max={10}
                     value={uraianCount}
-                    onChange={(e) => setUraianCount(Number(e.target.value))}
+                    onChange={(e) => setUraianCount(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
                     className="w-full px-1.5 py-1 text-xs font-mono text-center bg-white border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -967,7 +980,12 @@ export const GuruGeneratorTP: React.FC<GuruGeneratorTPProps> = ({
                 <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                   {previewBundle.initialQuestions.length} Awal (PG) ·{' '}
                   {previewBundle.formative.caseScenario ? '1 Studi Kasus' : '0 Kasus'} ·{' '}
-                  {previewBundle.sumatifQuestions.length} Sumatif
+                  {previewBundle.sumatifQuestions.length} Sumatif (
+                  PG {previewBundle.sumatifQuestions.filter((q) => q.type === 'pg').length}, PGK{' '}
+                  {previewBundle.sumatifQuestions.filter((q) => q.type === 'pgk').length}, B/S{' '}
+                  {previewBundle.sumatifQuestions.filter((q) => q.type === 'bsm').length}, Jodoh{' '}
+                  {previewBundle.sumatifQuestions.filter((q) => q.type === 'jodoh').length}, Uraian{' '}
+                  {previewBundle.sumatifQuestions.filter((q) => q.type === 'uraian').length})
                 </p>
               </div>
 
