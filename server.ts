@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -13,14 +13,14 @@ import {
   saveAttemptInStore,
   savePackageInStore,
   saveSubjectInStore,
-  SessionPayload,
+  type SessionPayload,
   verifyFirebaseAdminIdToken,
   verifySessionToken,
-} from './serverStore';
-import { AppDatabase, AssessmentPackage, StudentAttempt, Subject } from './src/types';
+} from './serverStore.ts';
+import type { AppDatabase, AssessmentPackage, StudentAttempt, Subject } from './src/types.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const META_URL = typeof import.meta !== 'undefined' ? import.meta.url : undefined;
+const __dirname = META_URL ? path.dirname(fileURLToPath(META_URL)) : process.cwd();
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';

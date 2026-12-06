@@ -4,8 +4,8 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { DEFAULT_SCHOOL_CLASSES, INITIAL_DATABASE } from './src/data/seedData';
-import {
+import { DEFAULT_SCHOOL_CLASSES, INITIAL_DATABASE } from './src/data/seedData.ts';
+import type {
   AppDatabase,
   AssessmentPackage,
   SchoolSettings,
@@ -13,11 +13,10 @@ import {
   Subject,
   User,
   UserRole,
-} from './src/types';
+} from './src/types.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const require = createRequire(import.meta.url);
+const META_URL = typeof import.meta !== 'undefined' ? import.meta.url : undefined;
+const __dirname = META_URL ? path.dirname(fileURLToPath(META_URL)) : process.cwd();
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const DATA_DIR = IS_VERCEL
@@ -27,11 +26,14 @@ const STORE_FILE = path.resolve(DATA_DIR, 'runtime-store.json');
 const FIREBASE_CONFIG_FILE = path.resolve(__dirname, 'firebase-applet-config.json');
 
 function getFirebaseApiKey(): string {
-  try {
-    const parsed = require('./firebase-applet-config.json') as { apiKey?: string };
-    if (parsed?.apiKey) return parsed.apiKey;
-  } catch {
-    // fallback to fs read
+  if (META_URL) {
+    try {
+      const localRequire = createRequire(META_URL);
+      const parsed = localRequire('./firebase-applet-config.json') as { apiKey?: string };
+      if (parsed?.apiKey) return parsed.apiKey;
+    } catch {
+      // fallback to fs read
+    }
   }
   for (const filePath of [
     FIREBASE_CONFIG_FILE,

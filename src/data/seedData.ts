@@ -1,4 +1,4 @@
-import {
+import type {
   AppDatabase,
   AssessmentPackage,
   InitialQuestion,
@@ -8,7 +8,7 @@ import {
   StudentAttempt,
   SumatifAnswerValue,
   SumatifQuestion,
-} from '../types';
+} from '../types.ts';
 
 export const DEFAULT_SCHOOL_LOGO = '/assets/aistudio/logo_d004d6e9.png';
 export const DEFAULT_CAMPUS_HERO = '/assets/aistudio/hal_smkn_1_sidayu_b04780dc.PNG';

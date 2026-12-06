@@ -69,14 +69,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
           roleFilter,
         }),
       });
-      const data = (await res.json()) as {
+      const rawText = await res.text();
+      let data: {
         token?: string;
         user?: User;
         db?: AppDatabase;
         error?: string;
-      };
+      } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+      } catch {
+        data = {};
+      }
+
       if (!res.ok || !data.token || !data.user || !data.db) {
-        setErrorMsg(data.error || 'Gagal masuk. Periksa username dan kata sandi Anda.');
+        setErrorMsg(
+          data.error ||
+            (res.status >= 500
+              ? `Server autentikasi mengalami gangguan (${res.status}). Silakan coba beberapa saat lagi.`
+              : res.status === 404
+                ? 'Endpoint autentikasi (/api/auth/login) tidak ditemukan pada deployment.'
+                : 'Gagal masuk. Periksa username dan kata sandi Anda.')
+        );
         return;
       }
       onSchoolLoginSuccess({
@@ -85,7 +99,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         db: data.db,
       });
     } catch {
-      setErrorMsg('Tidak dapat terhubung ke server autentikasi. Silakan coba lagi.');
+      setErrorMsg('Tidak dapat terhubung ke server autentikasi. Periksa koneksi internet lalu coba lagi.');
     } finally {
       setIsSubmitting(false);
     }
